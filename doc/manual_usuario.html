@@ -742,6 +742,25 @@
   <li><strong>Execute o estudo.</strong> A ferramenta simula todos os candidatos (barra × porte — por exemplo, 48 combinações) e resolve o <strong>PLIM</strong>.</li>
 </ol>
 
+<h4>Limitando a recarga — variação máxima da demanda média</h4>
+
+<p>No grupo <strong>"Arbitragem tarifária"</strong>, o campo <strong>"Variação máxima da demanda média"</strong> controla quanto a <strong>potência de recarga</strong> do BESS pode ultrapassar a demanda média do sistema — o que dilui a recarga em mais horas e evita o pico de importação da recarga a plena potência.</p>
+
+<ul>
+  <li><strong>Demanda média já calculada:</strong> ao abrir a janela de configuração, a demanda média do sistema é apurada das curvas de carga da rede e exibida ao lado do campo, em potência abreviada (ex.: 42,1 kW).</li>
+  <li><strong>Dois modos de preenchimento:</strong> <em>Valor absoluto (kW)</em> ou <em>Percentual da média (%)</em> — no modo percentual, o campo ao lado mostra o <strong>equivalente calculado</strong> em valor absoluto, com notação abreviada (kW, MW), atualizado enquanto você digita.</li>
+  <li><strong>Efeito no despacho:</strong> a potência de recarga passa a ser o menor valor entre a potência nominal do BESS e a demanda média mais a variação informada. A descarga não é afetada.</li>
+  <li><strong>Em branco ou zero = sem limite</strong> — a recarga ocorre à potência nominal, como antes.</li>
+</ul>
+
+<div class="aviso info">
+  <span class="rotulo">Observação</span>
+  <p>Com limites restritivos, a recarga pode não se completar no mesmo dia e continuar na madrugada do dia seguinte — comportamento previsto e sinalizado nos avisos do estudo (veja a regra do SoC na seção 4.7).</p>
+</div>
+
+<p>No bloco da análise semanal, dois avisos novos podem aparecer com o limite configurado: <em>"recarga limitada se estende para o dia seguinte"</em> (o dia terminou com o BESS abaixo do SoC máximo, ainda carregando) e <em>"recarga não completou antes da ponta"</em> (a capacidade de arbitragem daquele dia ficou reduzida).</p>
+
+
 <h4>Janela de resultados</h4>
 
 <p>Os resultados são apresentados em abas:</p>
@@ -852,6 +871,12 @@
 <h3 id="economia-energia">4.7 Economia de Energia</h3>
 
 <p>Este módulo roda uma simulação <strong>QSTS</strong> — série temporal quase-estática, 24 soluções de fluxo de potência em sequência — sobre um dia representativo, e calcula o retorno financeiro da operação. O dia escolhido é a amostra; a economia anual sai da extrapolação dele pelos dias equivalentes do mês.</p>
+
+<div class="aviso info">
+  <span class="rotulo">Regra do SoC — regime permanente</span>
+  <p>O BESS é simulado <strong>como já instalado e operante</strong>: o dia representativo parte do <strong>SoC máximo</strong> (100%); a recarga ocorre no posto fora de ponta imediatamente após a descarga — com a potência limitada pela <a href="#otimizacao-bess">variação máxima da demanda média</a>, quando configurada — e, se o limite não permitir completar no mesmo dia, a recarga <strong>cruza a meia-noite</strong> e continua na madrugada seguinte. Começar o dia ainda carregando é exceção prevista, não regra; a ferramenta avisa quando isso acontece.</p>
+</div>
+
 
 <ol class="passos">
   <li><strong>Execute a simulação</strong> do dia representativo.</li>

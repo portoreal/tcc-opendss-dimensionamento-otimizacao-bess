@@ -1006,6 +1006,16 @@ footer.doc-foot{
     <p class="card-title">otimizacao_ui.py · otimizacao_lancador.py</p>
     <p class="card-role">Interface do estudo de otimização.</p>
     <ul>
+      <li>
+        <code>ConfiguracaoEstudoDialog</code> calcula a <strong>demanda média do sistema</strong>
+        ao abrir (<code>media_demanda_kw_da_rede</code>, das curvas de carga) e expõe a
+        <strong>variação máxima da demanda média</strong>: modo absoluto (kW) ou percentual, com o
+        equivalente em valor absoluto recalculado ao digitar
+        (<code>calcular_limite_recarga_kw</code> + <code>formatar_potencia_abreviada</code> —
+        kW/MW abreviado, vírgula decimal). <code>_confirmar</code> devolve
+        <code>limite_recarga_modo</code>, <code>limite_recarga_valor</code> e
+        <code>limite_recarga_kw</code>.
+      </li>
       <li><code>ConfiguracaoEstudoDialog</code> → execução em <strong>thread + fila + QTimer</strong>. O cálculo nunca roda no thread da UI; a fila é drenada por <code>QTimer</code>.</li>
       <li>
         <code>ResultadosDialog</code> com abas e barra de botões: <strong>ESP32</strong>,
@@ -1029,6 +1039,7 @@ footer.doc-foot{
         <span class="tag tag-stop">armadilha</span> <strong><code>float()</code>/<code>int()</code>/<code>bool()</code>
         em TUDO que sai do motor</strong>: <code>np.float64</code> vaza para o template e o
         <code>json.dumps</code> estoura com <code>not JSON serializable</code>.
+      <li><code>_texto_limite_recarga</code> declara no rodapé do relatório a premissa de recarga: potência plena ou teto pelo limite configurado.</li>
       </li>
     </ul>
     <a class="uso-pratica" href="manual_usuario.html#relatorio-roi">Uso na prática: Manual do Usuário, seção 4.4 Relatório ROI / DRE</a>
@@ -1045,6 +1056,13 @@ footer.doc-foot{
       <li>
         Despacho: na <strong>ponta</strong> → <code>discharging</code> se SoC &gt; 0,2; fora da ponta →
         <code>charging</code> se SoC &lt; 0,95; caso contrário <code>idling</code>.
+      <li>
+        <code>limite_recarga_kw</code> (default <code>None</code>) — teto da potência de
+        recarga, vindo da "variação máxima da demanda média" configurada na UI: o bloco de carga
+        é dimensionado por <code>min(kwrated, limite_carga_kw)</code> na mesma conta da folga
+        (nunca kW manual). O limite corta <strong>só a carga</strong>; a descarga segue pela
+        energia disponível. <code>None</code>, zero ou negativo = potência plena (histórico).
+      </li>
       </li>
       <li>
         <span class="tag tag-stop">invariante</span> <strong>NUNCA escreva kW manualmente</strong>.
@@ -1089,6 +1107,16 @@ footer.doc-foot{
         <span class="tag tag-warn">degradação</span> Falha em um dia zera aquele dia e registra
         aviso; a semana inteira não se perde por causa de um sábado. Só ausência total vira
         <code>None</code>.
+      <li>
+        <span class="tag tag-ok">regra do SoC</span> <strong>SoC contínuo entre os dias, regime
+        permanente.</strong> O BESS é simulado como já instalado e operante: o primeiro dia parte
+        do SoC máximo; o SoC final de cada dia (<code>_soc_final_do_perfil</code>) inicializa o
+        seguinte — a recarga limitada cruza a meia-noite quando o limite exige, e começar o dia
+        ainda carregando é exceção prevista, não regra. Dois avisos novos: recarga estendida para
+        o dia seguinte (SoC final abaixo do máximo) e recarga não completada antes da ponta
+        (<code>_soc_na_entrada_da_ponta</code>). Default <code>limite_recarga_kw=None</code>
+        não emite avisos novos (compatibilidade retroativa).
+      </li>
       </li>
       <li>
         <strong>Gancho no estudo.</strong> <code>executar_estudo_completo</code> ganhou os
