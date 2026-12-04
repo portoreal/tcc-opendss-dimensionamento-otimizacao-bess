@@ -171,7 +171,8 @@ def _ler_parametros_despacho(motor: MotorReutilizavel,
 def _decidir_estado_e_bloco(soc_atual: float, ponta: bool,
                             soc_min: float, soc_max: float,
                             kwrated: float, kwhrated: float,
-                            params: Dict[str, float]):
+                            params: Dict[str, float],
+                            limite_carga_kw: Optional[float] = None):
     """Decide o estado e o percentual do bloco de despacho da hora.
 
     POR QUE O BLOCO PRECISA SER DIMENSIONADO: o motor aplica o bloco INTEIRO
@@ -197,6 +198,12 @@ def _decidir_estado_e_bloco(soc_atual: float, ponta: bool,
     O disparo é o mesmo de antes (ponta e SoC acima do mínimo descarrega;
     fora da ponta e abaixo do máximo carrega). O que muda é apenas a
     magnitude: bloco nulo ou negativo não tem sentido físico e vira repouso.
+
+    limite_carga_kw (default None) é o teto da POTÊNCIA DE RECARGA, em kW,
+    vindo de 'variação máxima da demanda média': a recarga nunca passa de
+    min(kwrated, limite_carga_kw). Sem limite (None, 0 ou negativo) vale o
+    comportamento histórico: carrega até a potência nominal do bloco.
+    O limite corta apenas a CARGA; a descarga segue pela energia disponível.
     """
     if ponta and soc_atual > soc_min:
         disponivel = (soc_atual - soc_min) * kwhrated
@@ -208,7 +215,10 @@ def _decidir_estado_e_bloco(soc_atual: float, ponta: bool,
 
     if (not ponta) and soc_atual < soc_max:
         folga = (1.0 - soc_atual) * kwhrated
-        bloco = min(kwrated, folga / params["eta_c"] + params["idle_kw"])
+        potencia_max = kwrated
+        if limite_carga_kw is not None and limite_carga_kw > 0:
+            potencia_max = min(kwrated, float(limite_carga_kw))
+        bloco = min(potencia_max, folga / params["eta_c"] + params["idle_kw"])
         if bloco <= 0:
             return "idling", 0.0
         return "charging", 100.0 * bloco / kwrated
@@ -364,7 +374,8 @@ def _simular_dia(motor: MotorReutilizavel, caminho_master: str,
                   horario_ponta_inicio: int, horario_ponta_fim: int,
                   soc_min: float, soc_max: float,
                   soc_inicial: float,
-                  eh_dia_util: bool = True) -> List[Dict[str, Any]]:
+                  eh_dia_util: bool = True,
+                  limite_recarga_kw: Optional[float] = None) -> List[Dict[str, Any]]:
     """Simula as 24 horas do dia representativo e devolve o perfil horário.
 
     Cada hora traz a potência BRUTA da fonte — sinal cru, ainda sem
@@ -376,6 +387,10 @@ def _simular_dia(motor: MotorReutilizavel, caminho_master: str,
     ponta na tarifa (sábado e domingo na A4 verde): a ponta só existe em
     dia útil, e o dia representativo (quinta) é dia útil, o que mantém o
     comportamento anterior quando o default True vale.
+
+    limite_recarga_kw (default None) é o teto da potência de recarga do
+    BESS, em kW, aplicado em cada hora de carga (ver _decidir_estado_e_bloco).
+    None preserva o despacho anterior: recarga na potência nominal.
     """
     motor.recompilar(caminho_master)
 
@@ -415,7 +430,8 @@ def _simular_dia(motor: MotorReutilizavel, caminho_master: str,
                     soc_atual, ponta, soc_min, soc_max,
                     kwrated=float(bess_list[i]["kw"]),
                     kwhrated=float(bess_list[i]["kwh"]),
-                    params=params_despacho[nome])
+                    params=params_despacho[nome],
+                    limite_carga_kw=limite_recarga_kw)
 
                 _aplicar_bloco(motor, nome, novo_estado, pct_bloco)
                 _definir_estado_storage(motor, nome, novo_estado)
@@ -505,6 +521,7 @@ def analisar_economia_energia(
     dias_equivalentes_mes: float = 22,
     custo_bess_brl: Optional[float] = None,
     callback_status: Optional[Callable[[str], None]] = None,
+    limite_recarga_kw: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Análise completa de economia de energia — arbitragem tarifária entre
     ponta e fora ponta — para uma configuração de BESS.
@@ -519,6 +536,12 @@ def analisar_economia_energia(
     o dia seguinte recomeça cheio. Partir com meio tanque geraria uma recarga
     de comissionamento que não existe em operação — custo único de
     implantação, contado no dia representativo por engano.
+
+    limite_recarga_kw (default None) limita a POTÊNCIA DE RECARGA do BESS ao
+    valor informado, em kW. É a tradução em kW da 'variação máxima da demanda
+    média' (média + absoluto ou média * (1 + percentual/100)): a recarga não
+    ultrapassa a média do sistema mais a folga configurada. None mantém o
+    comportamento anterior (recarga na potência nominal).
     """
 
     def _status(msg):
@@ -539,7 +562,8 @@ def analisar_economia_energia(
             motor, caminho_master, bess_list, controlar=True,
             horario_ponta_inicio=horario_ponta_inicio,
             horario_ponta_fim=horario_ponta_fim,
-            soc_min=soc_min, soc_max=soc_max, soc_inicial=soc_inicial)
+            soc_min=soc_min, soc_max=soc_max, soc_inicial=soc_inicial,
+            limite_recarga_kw=limite_recarga_kw)
     finally:
         motor.finalizar()
 
@@ -766,6 +790,7 @@ def analisar_economia_semanal(
     incluir_perfis: bool = False,
     pular_base: bool = False,
     custo_base_diario_brl: Optional[List[float]] = None,
+    limite_recarga_kw: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Repete a análise de economia para os sete dias da semana.
 
@@ -790,6 +815,34 @@ def analisar_economia_semanal(
     quem já tem o caso base da semana e avalia muitos candidatos.
     Com incluir_perfis=True, o retorno traz 'perfis_por_dia' com o perfil
     horário processado de cada dia.
+
+    REGRA DO SoC CONTÍNUO (regime permanente)
+    -----------------------------------------
+    1. O BESS é simulado como JÁ INSTALADO e operante (regime permanente):
+       o primeiro dia do ciclo parte do SoC máximo (soc_inicial=1.0) — a
+       carga de comissionamento é evento único de implantação e não é
+       simulada.
+    2. O estado de carga é CONTÍNUO entre os dias: o SoC final do dia D
+       (última hora do perfil, campo soc_depois) inicializa o dia D+1.
+       NADA de resetar para 1.0 a cada dia.
+    3. A recarga ocorre no posto fora de ponta imediatamente após a
+       descarga (a partir da primeira hora fora de ponta depois da ponta),
+       com potência limitada por limite_recarga_kw (já implementado), e
+       cruza a meia-noite quando o limite assim exigir — o dia seguinte pode
+       iniciar abaixo de 100% ainda carregando. Isso é EXCEÇÃO explícita
+       (esperada com limites restritivos), não o regime normal.
+    4. A recarga deve completar (SoC de volta ao soc_max) ANTES da entrada
+       da próxima ponta (18h do dia seguinte).
+
+    Compatibilidade retroativa: sem limite_recarga_kw a recarga a plena
+    potência se completa no próprio dia e o SoC final é 1.0 — a
+    continuidade fica transparente e nenhum aviso novo é emitido.
+
+    LIMITAÇÃO CONHECIDA: com mais de um BESS no conjunto, a continuidade
+    usa o SoC do PRIMEIRO elemento (BESS_ECON_0), porque os avisos falam de
+    um único valor de SoC. Os demais elementos continuam sendo simulados a
+    partir do SoC máximo a cada dia — cenários multi-BESS com limite de
+    recarga restritivo não têm continuidade por elemento.
     Parameters
     ----------
     rede : RedeEletrica
@@ -823,6 +876,14 @@ def analisar_economia_semanal(
     # circuito, mas calibrá-lo uma vez por dia custa um micro-Solve e elimina
     # a dependência de o motor ser reutilizado entre dias.
     motor = MotorReutilizavel()
+
+    # REGRA DO SoC CONTÍNUO: o dia 1 parte do SoC máximo (regime permanente,
+    # sem carga de comissionamento); cada dia seguinte herda o SoC final do
+    # dia anterior. soc_max é fixo em 0.95 neste laço (mesmo valor usado no
+    # despacho abaixo), e é o teto de recarga referido nos avisos.
+    soc_max_semanal = 0.95
+    soc_do_dia = 1.0
+
     try:
         for dia in _DIAS_SEMANA:
             _status(f"Economia semanal: simulando {dia}...")
@@ -848,15 +909,18 @@ def analisar_economia_semanal(
                             motor, caminho_master, bess_list, controlar=False,
                             horario_ponta_inicio=horario_ponta_inicio,
                             horario_ponta_fim=horario_ponta_fim,
-                            soc_min=0.2, soc_max=0.95, soc_inicial=1.0,
+                            soc_min=0.2, soc_max=soc_max_semanal,
+                            soc_inicial=soc_do_dia,
                             eh_dia_util=dia_util)
 
                     perfil_bess = _simular_dia(
                         motor, caminho_master, bess_list, controlar=True,
                         horario_ponta_inicio=horario_ponta_inicio,
                         horario_ponta_fim=horario_ponta_fim,
-                        soc_min=0.2, soc_max=0.95, soc_inicial=1.0,
-                        eh_dia_util=dia_util)
+                        soc_min=0.2, soc_max=soc_max_semanal,
+                        soc_inicial=soc_do_dia,
+                        eh_dia_util=dia_util,
+                        limite_recarga_kw=limite_recarga_kw)
 
                     sinal_importacao = _calibrar_sinal_importacao()
                     if perfil_base is not None:
@@ -902,6 +966,31 @@ def analisar_economia_semanal(
                             "perfil_base": perfil_base,
                             "perfil_bess": perfil_bess,
                         })
+
+                    # (b) SoC final do dia -> aviso quando a recarga limitada
+                    # não fecha dentro do próprio dia (exceção prevista).
+                    soc_final_dia = _soc_final_do_perfil(perfil_bess)
+                    if soc_final_dia is not None and soc_final_dia < soc_max_semanal:
+                        avisos.append(
+                            f"Dia {dia}: recarga limitada se estende para o dia "
+                            f"seguinte (SoC final {soc_final_dia:.0%} do máximo) — "
+                            "exceção prevista pela variação máxima da demanda média.")
+
+                    # Continuidade: o dia seguinte herda este SoC final. Sem
+                    # leitura (perfil vazio ou SoC ilegível) mantém-se o valor
+                    # anterior em vez de inventar um estado.
+                    if soc_final_dia is not None:
+                        soc_do_dia = soc_final_dia
+
+                    # (c) SoC na ENTRADA da ponta deste dia já reflete a
+                    # continuidade: se não chegou ao máximo, a recarga do dia
+                    # anterior não completou antes da ponta.
+                    soc_entrada_ponta = _soc_na_entrada_da_ponta(perfil_bess)
+                    if soc_entrada_ponta is not None and soc_entrada_ponta < soc_max_semanal:
+                        avisos.append(
+                            f"Dia {dia}: recarga não completou antes da ponta "
+                            f"(SoC na entrada da ponta {soc_entrada_ponta:.0%}) — "
+                            "capacidade de arbitragem reduzida na ponta.")
                 finally:
                     shutil.rmtree(pasta_temp, ignore_errors=True)
 
@@ -936,6 +1025,57 @@ def analisar_economia_semanal(
         "perfis_por_dia": perfis_por_dia,
         "avisos": avisos,
     }
+
+
+def _soc_final_do_perfil(perfil: List[Dict[str, Any]]) -> Optional[float]:
+    """SoC ao fim do dia, em fração do máximo (None se o perfil não o tem).
+
+    A fonte é a ÚLTIMA hora do perfil: o despacho do dia termina ali e é esse
+    estado que inicializa o dia seguinte (regra do SoC contínuo).
+
+    Com múltiplos BESS vale o PRIMEIRO elemento do dicionário de SoC — a
+    simulação cria os elementos como BESS_ECON_0, BESS_ECON_1, ... e a
+    convenção de "primeiro" acompanha a ordem de criação. Essa escolha é a
+    limitação documentada na análise semanal: os avisos falam de um único
+    valor de SoC.
+
+    Perfil sem BESS (caso base) traz soc_depois vazio e devolve None, o que
+    impede a continuidade de ser alimentada por um dia sem bateria.
+    """
+    if not perfil:
+        return None
+    soc_depois = perfil[-1].get("soc_depois") or {}
+    if not soc_depois:
+        return None
+    primeiro = next(iter(soc_depois.values()))
+    if primeiro is None:
+        return None
+    return float(primeiro)
+
+
+def _soc_na_entrada_da_ponta(perfil: List[Dict[str, Any]]) -> Optional[float]:
+    """SoC no instante ANTERIOR ao primeiro passo de ponta do dia.
+
+    O valor vem de estados_aplicados[nome]['soc_antes'] na primeira hora com
+    ponta=True — o SoC com que o despacho chega à ponta, já refletindo a
+    recarga (limitada ou não) desde a ponta do dia anterior. É esse número
+    que responde "a recarga completou antes da entrada da ponta?".
+
+    Dia sem posto de ponta (sábado e domingo na A4 verde) devolve None: não
+    há entrada de ponta a verificar.
+    """
+    for registro in perfil:
+        if not registro.get("ponta"):
+            continue
+        estados = registro.get("estados_aplicados") or {}
+        if not estados:
+            return None
+        primeiro = next(iter(estados.values()))
+        soc_antes = primeiro.get("soc_antes")
+        if soc_antes is None:
+            return None
+        return float(soc_antes)
+    return None
 
 
 def _fontes_do_dia(motor: MotorReutilizavel, caminho_master: str,

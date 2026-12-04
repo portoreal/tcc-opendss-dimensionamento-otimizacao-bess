@@ -365,6 +365,105 @@ def _lista_multiselecao(nomes: list[str], altura_linhas: int = 6) -> QListWidget
 
 
 # ============================================================
+# Variação máxima da demanda média (limite da recarga do BESS)
+# ============================================================
+
+MODOS_LIMITE_RECARGA = ("absoluto", "percentual")
+
+
+def formatar_potencia_abreviada(valor_kw) -> str:
+    """Formata uma potência em kW/MW no padrão pt-BR abreviado.
+
+    Abaixo de 1000 kW o valor sai em kW sem casas decimais (ex.: "850 kW");
+    a partir de 1000 kW vira MW com duas casas (ex.: "1,25 MW"). A vírgula é
+    decimal porque todo o texto da ferramenta é pt-BR. None ou valor não
+    numérico devolvem "—": a ausência do dado tem que aparecer, não virar 0.
+    """
+    try:
+        potencia = float(valor_kw)
+    except (TypeError, ValueError):
+        return "—"
+    if potencia != potencia:  # NaN
+        return "—"
+    if abs(potencia) < 1000.0:
+        return f"{potencia:.0f} kW"
+    return f"{potencia / 1000.0:.2f} MW".replace(".", ",")
+
+
+def calcular_limite_recarga_kw(media_demanda_kw, modo: str, valor: float):
+    """Traduz a configuração da UI no limite de recarga, em kW.
+
+    modo ABSOLUTO:    limite = media + valor
+    modo PERCENTUAL:  limite = media * (1 + valor/100)
+
+    Devolve None quando não há média calculável ou quando o valor é zero:
+    "sem limite" é o comportamento histórico — recarregar na potência
+    nominal do BESS. Valor negativo, NaN ou não numérico também devolvem
+    None; a UI barra a confirmação nesses casos.
+    """
+    if media_demanda_kw is None:
+        return None
+    try:
+        media = float(media_demanda_kw)
+        valor_num = float(valor)
+    except (TypeError, ValueError):
+        return None
+    if media != media or valor_num != valor_num:  # NaN
+        return None
+    if valor_num <= 0:
+        return None
+    if modo == "percentual":
+        return media * (1.0 + valor_num / 100.0)
+    return media + valor_num
+
+
+def media_demanda_kw_da_rede(rede, dia: str = "Quinta"):
+    """Demanda média do sistema, em kW, a partir das curvas de carga padrão.
+
+    POR QUE DAS CURVAS PADRÃO: o diálogo de configuração não roda o motor
+    OpenDSS (seria caro para preencher um rótulo), então a média vem dos
+    mesmos perfis que a avaliação econômica usa como fallback — as curvas
+    semanais padrão de carga, em percentual da potência nominal de cada
+    carga. É a mesma fonte de dados do estudo, sem segunda interpretação.
+
+    A média é a média aritmética das 24 horas do dia padrão (o dia
+    representativo usado pela análise), com o perfil aplicado à potência
+    nominal SOMADA das cargas da rede. Sem cargas (ou com todas em zero)
+    devolve None: sem demanda não existe média a partir da qual limitar.
+    """
+    from .curvas_padrao import obter_pontos_padrao
+
+    if rede is None:
+        return None
+
+    potencia_nominal_total = 0.0
+    for derivacao in getattr(rede, "derivacoes", {}).values():
+        if derivacao.tipo != "Load":
+            continue
+        try:
+            potencia_nominal_total += float(
+                derivacao.parametros.get("kw", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+
+    if potencia_nominal_total <= 0:
+        return None
+
+    try:
+        pontos = obter_pontos_padrao("carga", dia)
+    except (ValueError, KeyError):
+        return None
+
+    multiplicadores = [float(pct) / 100.0 for _, pct in pontos]
+    if not multiplicadores:
+        return None
+
+    # Cada hora do dia padrão, em kW: a curva é percentual da nominal.
+    demanda_horaria = [potencia_nominal_total * m for m in multiplicadores]
+    return sum(demanda_horaria) / len(demanda_horaria)
+
+
+# ============================================================
 # Configuração do estudo
 # ============================================================
 
@@ -388,6 +487,13 @@ class ConfiguracaoEstudoDialog(QDialog):
 
         # Mapa rótulo -> chave da tarifa (o combobox exibe rótulos).
         self._mapa_tarifa_rotulo_para_chave = {}
+
+        # Demanda média calculada ANTES de montar os widgets: o rótulo do
+        # campo de limite de recarga nasce já preenchido, e o usuário não vê
+        # o valor aparecer depois (o que pareceria um valor reativo, não a
+        # média da rede). None significa rede sem cargas: os campos novos
+        # ficam desabilitados e o rótulo mostra "—".
+        self.demanda_media_kw = media_demanda_kw_da_rede(rede, dia="Quinta")
 
         self._montar_widgets()
 
@@ -511,6 +617,55 @@ class ConfiguracaoEstudoDialog(QDialog):
         self.spin_dias_equivalentes.setFixedWidth(90)
         grade_economia.addWidget(self.spin_dias_equivalentes, 5, 1)
 
+        # ------ variação máxima da demanda média (limite da recarga) ------
+        # A potência de recarga do BESS passa a ser limitada por
+        # min(kwrated, limite), em que limite é a demanda média mais a folga
+        # configurada aqui. Sem valor (0/vazio) vale o comportamento
+        # histórico: recarga na potência nominal.
+        self.rotulo_demanda_media = QLabel(
+            formatar_potencia_abreviada(self.demanda_media_kw)
+            if self.demanda_media_kw is not None else "—")
+        self.rotulo_demanda_media.setToolTip(
+            "Média das 24 horas das curvas de carga padrão aplicadas à "
+            "potência nominal das cargas da rede.")
+        linha_media = QHBoxLayout()
+        linha_media.addWidget(self.rotulo_demanda_media)
+        linha_media.addWidget(_rotulo_dica("calculada das curvas de carga da rede"))
+        linha_media.addStretch()
+        grade_economia.addWidget(QLabel("Demanda média do sistema:"), 6, 0)
+        celula_media = QWidget()
+        celula_media.setLayout(linha_media)
+        grade_economia.addWidget(celula_media, 6, 1, 1, 2)
+
+        grade_economia.addWidget(
+            QLabel("Variação máxima da demanda média:"), 7, 0)
+        self.combo_modo_limite = QComboBox()
+        self.combo_modo_limite.addItems([
+            "Valor absoluto (kW)",
+            "Percentual da média (%)",
+        ])
+        self.combo_modo_limite.setFixedWidth(200)
+        grade_economia.addWidget(self.combo_modo_limite, 7, 1)
+
+        self.campo_limite_recarga = QLineEdit()
+        self.campo_limite_recarga.setFixedWidth(130)
+        self.campo_limite_recarga.setPlaceholderText("0 = sem limite")
+        grade_economia.addWidget(self.campo_limite_recarga, 7, 2)
+
+        self.rotulo_limite_equivalente = QLabel("Equivalente calculado: —")
+        grade_economia.addWidget(self.rotulo_limite_equivalente, 8, 0, 1, 3)
+
+        self.combo_modo_limite.currentIndexChanged.connect(
+            self._atualizar_limite_equivalente)
+        self.campo_limite_recarga.textChanged.connect(
+            self._atualizar_limite_equivalente)
+
+        # Rede sem cargas não tem média: desabilita a configuração nova para
+        # não sugerir um limite que o cálculo contradiz (None no resultado).
+        sem_media = self.demanda_media_kw is None
+        self.combo_modo_limite.setEnabled(not sem_media)
+        self.campo_limite_recarga.setEnabled(not sem_media)
+
         layout_conteudo.addWidget(self.grupo_economia)
 
         linha_curvas_padrao = QHBoxLayout()
@@ -589,6 +744,42 @@ class ConfiguracaoEstudoDialog(QDialog):
         self.grupo_economia.setEnabled(self.caixa_habilitar_economia.isChecked())
 
     # ------------------------------------------------------------------ #
+    def _modo_limite_selecionado(self) -> str:
+        """Devolve 'percentual' ou 'absoluto' conforme o combobox."""
+        if self.combo_modo_limite.currentIndex() == 1:
+            return "percentual"
+        return "absoluto"
+
+    def _atualizar_limite_equivalente(self, *_args) -> None:
+        """Recalcula o rótulo 'Equivalente calculado' a cada edição.
+
+        Texto inválido não é erro neste ponto: o usuário ainda está
+        digitando ("1,"), então o rótulo mostra "—" e a validação de fato
+        acontece em _confirmar(). Zero/vazio significa sem limite e aparece
+        como tal, coerentemente com o resultado configurado.
+        """
+        texto = self.campo_limite_recarga.text().strip().replace(",", ".")
+        if not texto:
+            self.rotulo_limite_equivalente.setText(
+                "Equivalente calculado: — (sem limite; recarga na potência nominal)")
+            return
+        try:
+            valor = float(texto)
+        except ValueError:
+            self.rotulo_limite_equivalente.setText("Equivalente calculado: —")
+            return
+
+        limite = calcular_limite_recarga_kw(
+            self.demanda_media_kw, self._modo_limite_selecionado(), valor)
+        if limite is None:
+            self.rotulo_limite_equivalente.setText(
+                "Equivalente calculado: — (sem limite; recarga na potência nominal)")
+            return
+        self.rotulo_limite_equivalente.setText(
+            "Equivalente calculado: "
+            f"{formatar_potencia_abreviada(limite)}")
+
+    # ------------------------------------------------------------------ #
     def _confirmar(self) -> None:
         """Valida a seleção do usuário e fecha devolvendo a configuração."""
         barras_candidatas = [item.text() for item in self.lista_candidatas.selectedItems()]
@@ -617,6 +808,7 @@ class ConfiguracaoEstudoDialog(QDialog):
 
         tarifa_selecionada = None
         horario_ponta_inicio, horario_ponta_fim, dias_equivalentes_mes = 18, 21, 22
+        limite_modo, limite_valor, limite_recarga_kw = "absoluto", 0.0, None
 
         if self.caixa_habilitar_economia.isChecked():
             rotulo = self.combo_tarifa.currentText()
@@ -636,6 +828,27 @@ class ConfiguracaoEstudoDialog(QDialog):
             horario_ponta_inicio = int(self.spin_horario_inicio.value())
             horario_ponta_fim = int(self.spin_horario_fim.value())
             dias_equivalentes_mes = float(self.spin_dias_equivalentes.value())
+
+            # Variação máxima da demanda média: vazio = sem limite (None).
+            limite_texto = self.campo_limite_recarga.text().strip().replace(",", ".")
+            limite_modo = self._modo_limite_selecionado()
+            limite_valor = 0.0
+            if limite_texto:
+                try:
+                    limite_valor = float(limite_texto)
+                except ValueError:
+                    QMessageBox.critical(
+                        self, "Erro",
+                        "Valor da variação máxima da demanda média inválido.")
+                    return
+                if limite_valor < 0:
+                    QMessageBox.critical(
+                        self, "Erro",
+                        "A variação máxima da demanda média não pode ser negativa.")
+                    return
+
+            limite_recarga_kw = calcular_limite_recarga_kw(
+                self.demanda_media_kw, limite_modo, limite_valor)
 
             tarifa_selecionada = TarifaEnergia(
                 nome=tarifa_catalogo.nome if tarifa_catalogo else "Tarifa personalizada",
@@ -658,6 +871,9 @@ class ConfiguracaoEstudoDialog(QDialog):
             "horario_ponta_inicio": horario_ponta_inicio,
             "horario_ponta_fim": horario_ponta_fim,
             "dias_equivalentes_mes": dias_equivalentes_mes,
+            "limite_recarga_modo": limite_modo,
+            "limite_recarga_valor": limite_valor,
+            "limite_recarga_kw": limite_recarga_kw,
             "dia_curvas_padrao": self.combo_dia_padrao.currentText(),
         }
         self.accept()
@@ -1521,6 +1737,7 @@ def abrir_dialogo_configuracao(projeto: Projeto, rede: RedeEletrica,
                 callback_status=callback_status,
                 rede=rede,
                 pasta_curvas=projeto.caminho_curvas,
+                limite_recarga_kw=config.get("limite_recarga_kw"),
             )
             resultado_container["valor"] = resultado
         except Exception as e:

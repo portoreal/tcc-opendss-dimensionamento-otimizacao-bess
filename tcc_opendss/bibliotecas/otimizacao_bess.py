@@ -109,12 +109,17 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
                                horario_ponta_fim: int = 21,
                                dias_equivalentes_mes: float = 22,
                                callback_progresso=None, callback_status=None,
-                               rede=None, pasta_curvas=None):
+                               rede=None, pasta_curvas=None,
+                               limite_recarga_kw: Optional[float] = None):
     """Executa o estudo completo de alocação de BESS.
 
     rede e pasta_curvas são a rede em memória do projeto e a pasta de curvas
     (Projeto.caminho_curvas); só a análise semanal os usa — sem eles o estudo
     roda igual, apenas sem economia_semanal.
+
+    limite_recarga_kw (default None) é o teto da potência de recarga do BESS,
+    em kW, vindo da 'variação máxima da demanda média' configurada na UI.
+    None preserva o despacho anterior (recarga na potência nominal).
     """
 
     catalogo_bess = catalogo_bess or CATALOGO_BESS_PADRAO
@@ -169,7 +174,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
             horario_ponta_inicio=horario_ponta_inicio,
             horario_ponta_fim=horario_ponta_fim,
             dias_equivalentes_mes=dias_equivalentes_mes,
-            callback_status=None, incluir_perfis=True)
+            callback_status=None, incluir_perfis=True,
+            limite_recarga_kw=limite_recarga_kw)
         # D_max: maior importação do caso base nas HORAS DE PONTA da semana.
         demanda_max_base = max(
             (float(p["kw_comprada"])
@@ -192,7 +198,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
             horario_ponta_fim=horario_ponta_fim,
             dias_equivalentes_mes=dias_equivalentes_mes,
             custo_bess_brl=0.0,
-            callback_status=None)
+            callback_status=None,
+            limite_recarga_kw=limite_recarga_kw)
         demanda_max_base = max(
             (float(p.get("kw_comprada", 0.0) or 0.0)
              for p in economia_base.get("perfil_base", [])),
@@ -262,7 +269,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
                         dias_equivalentes_mes=dias_equivalentes_mes,
                         callback_status=None,
                         pular_base=True,
-                        custo_base_diario_brl=semana_base["custo_base_diario_brl"])
+                        custo_base_diario_brl=semana_base["custo_base_diario_brl"],
+                        limite_recarga_kw=limite_recarga_kw)
                     economia_semanal_cand = float(semana_cand["economia_semanal_brl"])
                     economia_anual_cand = economia_semanal_cand * 52.0
                     # Compatibilidade: 'economia_diaria' continua sendo a do
@@ -308,7 +316,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
                         horario_ponta_fim=horario_ponta_fim,
                         dias_equivalentes_mes=dias_equivalentes_mes,
                         custo_bess_brl=modelo["custo_brl"],
-                        callback_status=None)
+                        callback_status=None,
+                        limite_recarga_kw=limite_recarga_kw)
                     economia_candidato = {
                         "economia_diaria": float(resultado_econ["economia_diaria"]),
                         "economia_anual": float(resultado_econ["economia_anual"]),
@@ -393,6 +402,7 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
                 dias_equivalentes_mes=dias_equivalentes_mes,
                 custo_bess_brl=custo_bess_total,
                 callback_status=callback_status,
+                limite_recarga_kw=limite_recarga_kw,
             )
             memorial_economia_texto = memorial_econ.gerar_memorial_economia(resultado_economia)
 
@@ -416,7 +426,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
                 horario_ponta_fim=horario_ponta_fim,
                 dias_equivalentes_mes=dias_equivalentes_mes,
                 callback_status=callback_status,
-                incluir_perfis=True)
+                incluir_perfis=True,
+                limite_recarga_kw=limite_recarga_kw)
         except Exception as e:
             economia_semanal = None
             avisos_semanais = [str(e)]
@@ -461,6 +472,10 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
         "economia_semanal": economia_semanal,
         "semana_base": semana_base,
         "demanda_max_base": demanda_max_base,
+        # Premissa de despacho: teto da potência de recarga do BESS (None =
+        # sem limite, recarga na potência nominal). Vai para o relatório de
+        # ROI, porque muda a economia apurada e precisa ser auditável.
+        "limite_recarga_kw": limite_recarga_kw,
     }
 
     if avisos_semanais:

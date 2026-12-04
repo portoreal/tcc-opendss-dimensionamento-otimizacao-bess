@@ -1430,6 +1430,7 @@ def _secao_rodape(dados: dict) -> str:
 <ul class="lista premissas">
     <li><strong>Dia representativo quase-estático:</strong> o perfil de 24 horas é tratado como dia típico; a receita anual é extrapolada pela economia diária projetada ao período de análise.</li>
     <li><strong>Despacho por estado de carga:</strong> a operação do BESS respeita a janela de SoC de 0,20 a 0,95 em cada passo horário.</li>
+    <li><strong>Limite de recarga:</strong> {_texto_limite_recarga(dados.get('limite_recarga_kw'))}</li>
     <li><strong>Sem O&amp;M e sem degradação:</strong> custos de operação, manutenção e perda de capacidade da bateria não são modelados; a energia exportada não é monetizada.</li>
     <li><strong>Tarifa sem tributos:</strong> os valores usados seguem a fonte informada e não embutem tributos. Recomposição utilizada no estudo: <code>Tarifa final = Tarifa homologada / [(100−PIS−COFINS)/100] / [(100−ICMS)/100]</code>.</li>
 </ul>
@@ -1493,6 +1494,23 @@ INCENTIVOS_PADRAO = [
 # ---------------------------------------------------------------------------
 # Montagem do documento
 # ---------------------------------------------------------------------------
+def _texto_limite_recarga(limite_kw) -> str:
+    """Frase da premissa de recarga para o rodapé do relatório.
+
+    None significa estudo sem limite: recarga na potência nominal, que é o
+    comportamento histórico e precisa ser declarado como tal.
+    """
+    limite = _to_opt_float(limite_kw)
+    if limite is None:
+        return ("sem limite configurado — a recarga ocorre na potência "
+                "nominal do BESS.")
+    if limite >= 1000.0:
+        potencia = f"{_fmt_num(limite / 1000.0, 2)} MW"
+    else:
+        potencia = f"{_fmt_num(limite, 0)} kW"
+    return ("a potência de recarga é limitada a "
+            f"{potencia}, correspondente à demanda média do sistema mais a "
+            "variação máxima configurada.")
 
 
 def _extrair_dados(
@@ -1598,6 +1616,10 @@ def _extrair_dados(
         "carimbo": carimbo,
         "tarifa_nome": str(tarifa_nome),
         "tarifa_modalidade": str(tarifa_modalidade),
+        # Premissa de despacho: teto da recarga do BESS (None = sem limite).
+        # Sem esta linha o leitor não reconciliaria a economia apurada com um
+        # despacho limitado — a premissa mudaria o resultado sem aparecer.
+        "limite_recarga_kw": _to_opt_float(resultado.get("limite_recarga_kw")),
         "peso_qualidade": _fmt_num(_to_float(pesos.get("peso_qualidade"), 0.0), 2),
         "peso_economia": _fmt_num(_to_float(pesos.get("peso_economia"), 0.0), 2),
         "peso_custo": _fmt_num(_to_float(pesos.get("peso_custo"), 0.0), 2),

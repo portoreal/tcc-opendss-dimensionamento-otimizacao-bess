@@ -19,3 +19,6 @@ exe_empacotado/TccOpendss.spec
 
 # --- Trabalho do artigo (fluxo tex -> pdf), fora da distribuicao ---
 tex_trabalho/
+
+# --- Documentos da banca (TCC) - nao versionar ---
+doc/TCC/
