@@ -84,6 +84,9 @@ CURVA_VOLTWATT_PADRAO_PONTOS = [
 # A chave é o que o formulário devolve no dicionário de valores — não é
 # texto de tela. O padrão 50 kVA / 50 kW / 100 kWh corresponde a 2 h de
 # autonomia na potência nominal.
+# Os valores numéricos estão entre aspas porque o formulário devolve tudo
+# como texto; a conversão para número acontece depois, em
+# abrir_formulario_sistema_bess().
 CAMPOS_SISTEMA_BESS_BASICO = [
     ("nome", "Nome do Sistema BESS", "texto", ""),
     ("kva_inversor", "kVA do Inversor", "texto", "50"),
@@ -160,6 +163,8 @@ def calcular_compensacao_automatica(
     bess_list = [parametros_storage]
     # A análise enxerga o BESS como uma carga a mais no circuito; por isso
     # recebe o storage como lista de um elemento só.
+    # Repare que os argumentos vêm nomeados: não há perigo de trocar a ordem
+    # deles. São os mesmos que analisar_necessidade_reativo espera.
     resultado = analisar_necessidade_reativo(
         caminho_master=caminho_master,
         bess_list=bess_list,
@@ -178,6 +183,8 @@ def _construir_pontos_xycurve(nome, pontos):
     # Converte a lista de pares (x, y) no formato que o exportador .dss
     # espera para XYCurve: três arrays paralelos de mesmo tamanho. Manter
     # npts explícito é exigência do OpenDSS, que não infere o tamanho.
+    # As duas últimas linhas montam essas listas: o [p[0] ...] percorre os
+    # pares e pega as abscissas, o [p[1] ...] pega as ordenadas.
     return {
         "nome": nome,
         "npts": len(pontos),
@@ -220,11 +227,16 @@ def montar_elementos_sistema_bess(config: ConfiguracaoSistemaBess, nomes_existen
 
     curvas_xy = []
     parametros_inv = {"DERList": f"[Storage.{nome_storage}]"}
+    # DERList é a lista de equipamentos que o InvControl controla; aqui ela
+    # aponta sempre para o Storage deste mesmo sistema.
 
     # O combobox devolve o texto completo ("VV_VW (Volt-Var + Volt-Watt)");
     # só o primeiro token interessa como parâmetro do OpenDSS.
     modo = config.modo_invcontrol.split(" ")[0]
 
+    # O bloco abaixo tem quatro bifurcações, uma por modo de inversor. Cada
+    # uma ajusta os parâmetros do InvControl e registra as curvas XY que ele
+    # vai precisar; só o modo combinado VV_VW usa as duas curvas.
     if modo == "VOLTVAR":
         parametros_inv["Mode"] = "VOLTVAR"
         parametros_inv["vvc_curve1"] = CURVA_VOLTVAR_PADRAO_NOME
@@ -257,6 +269,8 @@ def montar_elementos_sistema_bess(config: ConfiguracaoSistemaBess, nomes_existen
 
     capacitor = None
     reactor = None
+    # Os dois começam vazios e só deixam de ser None se a análise de reativo
+    # tiver recomendado o equipamento correspondente.
     if config.incluir_compensacao_reativa and config.resultado_reativo:
         r = config.resultado_reativo
         if r.get("tipo") == "Capacitor":
@@ -340,6 +354,8 @@ def abrir_formulario_sistema_bess(parent, caminho_master, nomes_existentes, bus1
             "kva": float(valores["kva_inversor"]),
             "kwrated": float(valores["kwrated_bateria"]),
             "kwhrated": float(valores["kwhrated_bateria"]),
+            # float() converte o texto do formulário em número. Vale para
+            # decimal com ponto; vírgula decimal ainda seria recusada aqui.
             # Estado inicial: 50% de carga (pctstored), ociosidade como
             # modo de despacho e nenhum ciclo de carga/descarga agendado.
             # Quem define a operação do dia é a simulação de 24 h; aqui só

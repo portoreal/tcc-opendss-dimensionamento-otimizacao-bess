@@ -57,6 +57,9 @@ NATUREZAS_VALIDAS = ("carga", "geracao")
 # Sábado atrasa o início e estica o lazer noturno — daí o 100% também às 20h.
 # Domingo é o dia deprimido: atividade comercial baixa, com um pico de almoço
 # tardio e outro no jantar.
+# As listas abaixo são os 24 pontos do dia, um por hora, no formato
+# (hora, percentual da carga nominal). Não há o que interpretar além disso:
+# (19, 100) quer dizer "às 19h a carga vale 100% do nominal".
 _CARGA_SEGUNDA = [
     (0, 35), (1, 32), (2, 30), (3, 30), (4, 33), (5, 40),
     (6, 52), (7, 62), (8, 72), (9, 80), (10, 86), (11, 90),
@@ -129,6 +132,8 @@ CARGA_SEMANA_PADRAO = {
 # que é exatamente o efeito de uma nuvem sobre a geração.
 # Segunda / Quarta / Sexta: céu limpo, pico 100 às 13h.
 
+# Quem não abre uma dessas listas não perde nada: a forma é sempre a mesma
+# do sino de carga — pares (hora, percentual), um por hora do dia.
 _GERACAO_LIMPA = [
     (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0),
     (6, 2), (7, 10), (8, 25), (9, 45), (10, 68), (11, 86),
@@ -198,6 +203,9 @@ def obter_pontos_padrao(natureza: str, dia: str):
             f"Use um de {DIAS_SEMANA}."
         )
 
+    # Escolhe a tabela de carga ou a de geração e devolve os 24 pontos do
+    # dia pedido. A copia com list() evita que quem recebe altere,
+    # sem querer, a lista padrão guardada no módulo.
     tabela = CARGA_SEMANA_PADRAO if natureza == "carga" else GERACAO_SEMANA_PADRAO
     return list(tabela[dia])
 
@@ -217,4 +225,6 @@ def criar_curva_padrao(nome: str, natureza: str, dia: str) -> CurvaCaracteristic
         modo="daily",
         duracao_minutos=None,
         pontos=pontos,
+        # duracao_minutos fica vazio de propósito: só a curva "duty" usa
+        # esse campo.
     )

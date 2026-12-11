@@ -154,8 +154,14 @@ class MotorReutilizavel:
         self.dssText = self.dssObj.Text
         self.dssCircuit = self.dssObj.ActiveCircuit
         self.dssSolution = self.dssCircuit.Solution
+        # Estes três atalhos são só apelidos para partes do motor: o canal
+        # de comandos (Text), o circuito carregado (ActiveCircuit) e o
+        # solucionador (Solution). Guardados uma vez, poupam repetir o
+        # caminho longo a cada cenário.
 
     def recompilar(self, caminho_master):
+        # Limpa o motor, compila o circuito do zero e resolve uma vez para
+        # deixá-lo pronto para receber faltas.
         self.dssObj.ClearAll()
         # Aspas duplas ao redor do caminho (ver nota de correção de bug no
         # topo do arquivo): sem elas, caminho com espaço, como pasta OneDrive
@@ -166,6 +172,8 @@ class MotorReutilizavel:
         self.dssSolution.Solve()
 
     def finalizar(self):
+        # Solta as referências ao motor. Feito no fim do estudo, dentro de
+        # um "finally", para não deixar o motor preso caso um cenário falhe.
         self.dssObj = None
         self.dssText = None
         self.dssCircuit = None
@@ -174,6 +182,7 @@ class MotorReutilizavel:
 
 def _obter_kv_linha_barra(dssCircuit, bus):
     # kVBase vem em fase-neutro; a definição do Storage pede tensão de linha.
+    # Daí a multiplicação por raiz de 3.
     dssCircuit.SetActiveBus(bus)
     kv_ln = dssCircuit.ActiveBus.kVBase
     return kv_ln * math.sqrt(3)
@@ -181,6 +190,8 @@ def _obter_kv_linha_barra(dssCircuit, bus):
 
 def _preparar_circuito_em_motor(motor: MotorReutilizavel, caminho_master, bess_list):
     motor.recompilar(caminho_master)
+    # Para cada BESS da combinação em teste, cria o Storage correspondente
+    # no circuito recém-compilado.
     for i, bess in enumerate(bess_list):
         kv_linha = _obter_kv_linha_barra(motor.dssCircuit, bess["bus"])
         # Nome indexado evita colisão quando o estudo testa mais de uma
@@ -198,6 +209,7 @@ def _preparar_circuito_em_motor(motor: MotorReutilizavel, caminho_master, bess_l
 
 def _spec_falta(bus, tipo_falta_dss):
     if tipo_falta_dss == "trifasica":
+        # ".1.2.3" = as três fases da barra; a falta curto-circuita as três.
         return f"{bus}.1.2.3", 3
     # Monofásica vai sempre na fase A. É convenção do estudo, não limitação
     # do OpenDSS, e vale para as duas variantes (sólida e alta impedância).
@@ -223,6 +235,8 @@ def _nome_base_barra(bus):
 
 def _capturar_pu_todas_barras(dssCircuit):
     resultados = {}
+    # Percorre todas as barras do circuito e guarda as tensões de cada uma
+    # em pu, no dicionário que a função devolve.
     for bus in dssCircuit.AllBusNames:
         dssCircuit.SetActiveBus(bus)
         mag_ang = list(dssCircuit.ActiveBus.puVmagAngle)
@@ -240,6 +254,9 @@ def _capturar_pu_todas_barras(dssCircuit):
 
 def _classificar_sag(pu_por_barra, bus_faltoso, limite_inferior, limite_superior):
     barras_sag = set()
+    # Guarda na lista só os nomes das barras que caíram dentro da janela de
+    # afundamento. "set" é uma coleção sem repetição e sem ordem — serve
+    # porque o que interessa é quais barras estão em sag, não quantas vezes.
     nome_faltoso = _nome_base_barra(bus_faltoso)
     for bus, valores in pu_por_barra.items():
         # CORREÇÃO DE BUG (2026-10-30): a chave guardada no conjunto é a
@@ -282,6 +299,8 @@ def rodar_estudo(caminho_master, barras_falta, tipos_falta, bess_list=None,
           — ver CORREÇÃO DE BUG de 2026-10-30 no topo do arquivo).
     """
     bess_list = bess_list or []
+    # "ou lista vazia": quem chama pode passar None ou omitir o argumento
+    # para simular o caso base, sem nenhum BESS.
     barras_em_sag_geral = set()
     detalhe_por_falta = []
 
@@ -292,6 +311,8 @@ def rodar_estudo(caminho_master, barras_falta, tipos_falta, bess_list=None,
 
     motor = MotorReutilizavel()
     try:
+        # Um único motor é aberto para o estudo inteiro e fechado no
+        # "finally", mesmo se algum cenário der erro no meio.
         for bus_falta in barras_falta:
             for tipo_falta in tipos_falta:
                 # O estudo só usa duas geometrias de falta no .dss; as três
@@ -355,6 +376,8 @@ def rodar_estudo(caminho_master, barras_falta, tipos_falta, bess_list=None,
                     convergiu = False
 
                 barras_em_sag_geral |= barras_sag
+                # "|=" soma ao conjunto geral as barras em sag deste
+                # cenário, sem repetir as que já estavam lá.
                 detalhe_por_falta.append({
                     "bus_falta": bus_falta,
                     "tipo_falta": tipo_falta,
@@ -365,6 +388,8 @@ def rodar_estudo(caminho_master, barras_falta, tipos_falta, bess_list=None,
 
                 passo += 1
                 if callback_progresso:
+                    # Se a tela passou uma função de progresso, avisa quantos
+                    # cenários já foram concluídos do total.
                     callback_progresso(passo, total)
     finally:
         motor.finalizar()

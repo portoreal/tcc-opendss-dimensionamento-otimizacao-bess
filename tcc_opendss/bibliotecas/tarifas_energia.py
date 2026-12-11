@@ -51,6 +51,11 @@ class TarifaEnergia:
 # consumidor paga por isso em kWh, não em demanda), e A3a e A4 têm valores
 # idênticos por coincidência tarifária da concessionária — não é erro de
 # digitação.
+# Dicionário, aqui, é só uma tabela de consulta: dá-se o nome da linha
+# (por exemplo "A4_Verde") e recebe-se de volta a tarifa correspondente.
+# Cada linha criada abaixo preenche os campos na ordem em que aparecem na
+# definição da tarifa: ponta, fora ponta, demanda de ponta, demanda de fora
+# ponta.
 CATALOGO_TARIFAS_PADRAO: Dict[str, TarifaEnergia] = {
     "A2_Azul": TarifaEnergia("A2 - Horária Azul", "A2", "Azul", 0.63006, 0.43203, 22.35, 13.99),
     "A3_Azul": TarifaEnergia("A3 - Horária Azul", "A3", "Azul", 0.63438, 0.43635, 29.88, 16.36),
@@ -68,6 +73,9 @@ def listar_opcoes_tarifa() -> List[Tuple[str, str]]:
     aparece na tela. Manter os dois evita que o código passe a depender de
     texto de interface.
     """
+    # O .items() percorre a tabela par a par (chave, tarifa) e monta uma
+    # lista de pares (chave, nome legível) — o formato que o Combobox
+    # consome.
     return [(chave, tarifa.nome) for chave, tarifa in CATALOGO_TARIFAS_PADRAO.items()]
 
 

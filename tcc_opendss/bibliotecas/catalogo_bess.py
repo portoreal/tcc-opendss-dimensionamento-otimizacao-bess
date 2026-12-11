@@ -16,10 +16,20 @@ efetivamente avaliados.
 
 CATALOGO_BESS_PADRAO = [
     # Cada item é um produto comercial completo: potência do inversor (kW),
-    # energia útil do banco (kWh) e custo de aquisição em reais. Note que a
-    # razão kWh/kW cresce do residencial (2 h) ao utility (2 h), mantida
-    # constante aqui de propósito — a otimização compara alternativas de
-    # mesma autonomia, variando só o porte.
+    # capacidade NOMINAL TOTAL do banco (kWh) e custo de aquisição em reais.
+    # Cuidado com esse segundo número: no OpenDSS, `kwhrated` é a energia do
+    # banco inteiro, não a energia que dá para usar. Com piso operacional de
+    # SoC em 20%, a janela útil vai de 100% a 20% — ou seja, 80% do nominal.
+    # E o que sai em corrente alternada é menos ainda, porque a eficiência de
+    # conversão (~90% em cada sentido, carga e descarga) come parte do que
+    # estava armazenado. Um 50 kW/100 kWh, portanto, entrega bem menos que
+    # 100 kWh ao longo de um ciclo.
+    # A razão adotada é 1 kW : 2 kWh — duas horas de autonomia na potência
+    # nominal. É a proporção comercial mais comum nessa faixa e a que deixa
+    # os oito itens comparáveis entre si: o porte muda, a autonomia não.
+    # Existem modelos de 4 h (1 kW : 4 kWh), usados quando se quer sustentar
+    # a potência por mais tempo; custam bem mais por kWh instalado e por
+    # isso ficaram de fora desta lista.
     {"nome": "BESS Residencial 5kW/10kWh", "kw": 5, "kwh": 10, "custo_brl": 35000},
     {"nome": "BESS Comercial 15kW/30kWh", "kw": 15, "kwh": 30, "custo_brl": 95000},
     {"nome": "BESS Comercial 30kW/60kWh", "kw": 30, "kwh": 60, "custo_brl": 180000},

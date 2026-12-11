@@ -93,6 +93,23 @@ peso_custo >= max(peso_qualidade, peso_economia), o piso pode ficar
 incoerente (o custo anularia os próprios critérios de mérito) e não é
 protegida por restrição adicional.
 
+SENSIBILIDADE MEDIDA AOS PESOS (projeto CIGRÉ, 48 candidatos):
+os defaults (peso_qualidade=1.0, peso_economia=1.0, peso_custo=0.1) não
+foram escolhidos por arbitragem — a fronteira em volta deles foi varrida
+no estudo real e o vencedor se mostrou estável. Varrendo peso_custo de 0
+a 2 com os outros dois em 1.0, a escolha não muda: vence sempre o
+50 kW/100 kWh na barra B5, com pontuação entre 0,21279 e 0,34045. Dobrar
+ou triplicar peso_qualidade também não desloca a escolha, e dobrar
+peso_economia tampouco. O que desloca é ZERAR um critério: com
+peso_economia=0 a seleção degenera para o menor equipamento do catálogo
+(5 kW/10 kWh, pontuação −0,00605); com peso_qualidade=0 vence o mesmo
+porte, agora na barra B4. Leitura: enquanto os dois critérios de mérito
+contam, a decisão é robusta em torno dos pesos adotados. Fora disso —
+critério de mérito anulado — o resultado passa a depender do critério que
+sobrou, como era de se esperar. Isso vale para o caso medido; não é
+promessa de que se manterá em outros alimentadores, com outro catálogo ou
+outra tarifa.
+
 LIMITAÇÃO IMPORTANTE quando max_unidades > 1: o benefício de cada
 candidato foi calculado supondo a instalação de APENAS aquele BESS
 isoladamente. Somar benefícios de múltiplas unidades linearmente no MILP
@@ -134,6 +151,10 @@ def otimizar_alocacao_bess(candidatos, max_unidades=1, peso_custo=0.1,
             "beneficio_econ_anual": float (opcional; economia anual
                               estimada da arbitragem tarifária, R$/ano),
         }
+
+    Traduzindo: "dict" aqui é só um conjunto de campos nomeados, como uma
+    ficha — cada candidato descreve onde o BESS seria instalado ("bus"),
+    qual modelo do catálogo, e quanto ele rende em cada critério.
 
     Campos opcionais ausentes degradam o objetivo para a forma antiga
     (ver nota de retrocompatibilidade no topo do arquivo).
@@ -181,6 +202,10 @@ def otimizar_alocacao_bess(candidatos, max_unidades=1, peso_custo=0.1,
     custo_max_catalogo = _normalizador_maximo(
         [c["modelo_bess"]["custo_brl"] for c in candidatos])
 
+    # Esta é a função-objetivo: para cada candidato, soma o mérito de
+    # qualidade mais o de economia e desconta o custo, tudo em frações (de 0
+    # a 1) para que os três termos sejam comparáveis entre si. O SOLVER
+    # escolhe o conjunto de y[i] que maximiza essa soma.
     problema += pulp.lpSum(
         y[i] * (
             peso_qualidade * (_valor_qualidade(candidatos[i]) / beneficio_max)
@@ -214,6 +239,10 @@ def otimizar_alocacao_bess(candidatos, max_unidades=1, peso_custo=0.1,
         candidatos[i] for i in indices
         if y[i].value() is not None and y[i].value() >= 0.5
     ]
+    # A condição acima monta a lista final: percorre todos os candidatos e
+    # guarda só aqueles cuja variável o solver deixou em 1 (o teste >= 0.5 é
+    # folga de arredondamento — o solver trabalha com decimais, não com
+    # inteiros exatos).
 
     # Ordenação apenas para leitura do resultado; não interfere no ótimo.
     selecionados.sort(key=lambda c: c["beneficio"], reverse=True)

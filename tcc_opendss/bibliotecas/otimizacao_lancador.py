@@ -63,6 +63,9 @@ from .ui_win11 import fonte_padrao, mostrar_aviso_win11
 def _garantir_aplicacao() -> QApplication:
     """Retorna a QApplication do processo, criando-a se necessário."""
     app = QApplication.instance()
+    # instance() devolve a aplicação que já existe neste processo, se houver.
+    # Criar uma segunda quebraria o programa, então só se cria quando não há
+    # nenhuma.
     if app is None:
         app = QApplication(sys.argv)
         app.setApplicationName("Otimização de Alocação de BESS")
@@ -97,6 +100,9 @@ def abrir_otimizacao_bess(projeto: Projeto):
 
     caminho_master = os.path.join(projeto.caminho_rede, "Master.dss")
     caminho_rede_json = os.path.join(projeto.caminho_rede, "rede.json")
+    # Os dois caminhos abaixo são os pré-requisitos verificados em seguida:
+    # o Master.dss (o circuito compilável) e a rede.json e (a topologia, com
+    # os nomes das barras).
 
     # Captura global de exceções ANTES de qualquer janela: este módulo roda
     # em subprocesso sem captura de saída; sem isto, uma exceção não tratada
@@ -113,6 +119,8 @@ def abrir_otimizacao_bess(projeto: Projeto):
             "Abra o 'Editor de Rede Elétrica', monte o circuito (incluindo a "
             "Fonte/Vsource) e utilize 'Arquivo > Exportar arquivos .dss' antes "
             "de rodar o estudo de otimização de alocação de BESS.")
+        # Devolver 0 encerra sem abrir a tela — o usuário já recebeu o aviso
+        # explicando o que fazer.
         return 0
 
     # -------- 2) Carrega a rede.json para obter as barras disponíveis -------- #
@@ -128,6 +136,8 @@ def abrir_otimizacao_bess(projeto: Projeto):
     try:
         rede = RedeEletrica.carregar_json(caminho_rede_json)
     except Exception as e:
+        # Qualquer falha de leitura (arquivo corrompido, formato antigo) cai
+        # aqui e vira mensagem na tela, em vez de derrubar o processo.
         QMessageBox.critical(
             None, "Erro ao carregar a rede",
             f"Não foi possível carregar o arquivo 'rede.json' do projeto:\n{e}")
@@ -172,6 +182,8 @@ def abrir_otimizacao_bess(projeto: Projeto):
 
 def main(argv=None) -> int:
     """CLI do módulo: `python -m bibliotecas.otimizacao_lancador --projeto <caminho>`."""
+    # CLI quer dizer que o módulo pode ser chamado direto pela linha de
+    # comando; --projeto é o único argumento obrigatório.
     parser = argparse.ArgumentParser(
         description="Estudo de Otimização de Alocação de BESS (PLIM).")
     parser.add_argument(
@@ -187,6 +199,7 @@ def main(argv=None) -> int:
         QMessageBox.critical(
             None, "Erro ao abrir o projeto",
             f"Não foi possível abrir o projeto em:\n{argumentos.projeto}\n\n{e}")
+        # Código 1 sinaliza falha para quem invocou o módulo.
         return 1
 
     return abrir_otimizacao_bess(projeto)

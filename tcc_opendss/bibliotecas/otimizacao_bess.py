@@ -83,6 +83,10 @@ def _profundidades_por_barra(resultado, limite_superior):
     """
     soma = {}
     contagem = {}
+    # Enquanto percorre os cenários, a função vai somando as profundidades de
+    # cada barra (soma) e contando em quantos cenários ela foi medida
+    # (contagem). A profundidade média é a divisão de uma pela outra, feita
+    # na última linha.
     for detalhe in resultado.get("detalhe_por_falta", []):
         nome_faltoso = detalhe["bus_falta"].split(".")[0].lower()
         for bus, valores in detalhe.get("pu", {}).items():
@@ -123,8 +127,11 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
     """
 
     catalogo_bess = catalogo_bess or CATALOGO_BESS_PADRAO
+    # Sem catálogo informado, usa o padrão embutido no projeto.
 
     def _status(msg):
+        # Avisa a tela sobre a etapa atual, se alguém passou uma função para
+        # isso. Estudando headless, ninguém passou e a linha não faz nada.
         if callback_status:
             callback_status(msg)
 
@@ -137,6 +144,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
         limite_inferior=limite_inferior, limite_superior=limite_superior)
 
     barras_em_sag_baseline = resultado_baseline["barras_em_sag_geral"]
+    # É o ponto de comparação de todo o resto: quantas barras estão em
+    # afundamento sem nenhum BESS instalado.
     _status(f"Caso base: {len(barras_em_sag_baseline)} barra(s) em afundamento.")
 
     profundidade_baseline = _profundidades_por_barra(resultado_baseline, limite_superior)
@@ -183,6 +192,9 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
              if d["dia_util"] and d["perfil_base"]
              for p in d["perfil_base"] if p["ponta"]),
             default=0.0)
+        # A expressão percorre os dias úteis, ponto por ponto do perfil, e
+        # fica só com os instantes de ponta; o max() pega o maior deles. O
+        # default=0.0 cobre a semana sem ponta nenhuma, em vez de estourar.
         spread = float(tarifa.tarifa_ponta_kwh) - float(tarifa.tarifa_fora_ponta_kwh)
         if demanda_max_base > 0 and spread > 0:
             escala_economia = float(spread * demanda_max_base * 15.0 * 52.0)
@@ -217,9 +229,14 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
     candidatos = []
     total_passos = len(barras_candidatas) * len(catalogo_bess)
     passo_atual = 0
+    # O total de passos é simplesmente o produto: cada barra candidata é
+    # testada com cada modelo do catálogo.
 
     for bus in barras_candidatas:
         for modelo in catalogo_bess:
+            # O laço dentro do laço gera todas as combinações. Cada volta
+            # aqui é um estudo de afundamento inteiro — é o que faz o
+            # custo crescer com o produto barra x catálogo.
             _status(f"Simulando BESS '{modelo['nome']}' na barra '{bus}'...")
 
             resultado = estudo_afundamento.rodar_estudo(
@@ -239,6 +256,10 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
             # profundidade em relação ao caso base. Pode ser negativo
             # (se o despacho do BESS agravar algum cenário).
             profundidade_candidato = _profundidades_por_barra(resultado, limite_superior)
+            # O set() com o "ou" junta as barras dos dois casos sem repetir
+            # nomes; assim a conta também enxerga barra que apareceu só no
+            # caso com BESS. O que não tem valor de um dos lados entra como
+            # 0,0.
             beneficio_severidade = sum(
                 profundidade_baseline.get(b, 0.0) - profundidade_candidato.get(b, 0.0)
                 for b in set(profundidade_baseline) | set(profundidade_candidato))
@@ -344,6 +365,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
 
             passo_atual += 1
             if callback_progresso:
+                # Informa a tela quantos candidatos já foram processados e
+                # quantos faltam.
                 callback_progresso(passo_atual, total_passos)
 
     # -------- 3) Seleção ótima via PLIM (MILP) -------- #
@@ -354,6 +377,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
         peso_economia=peso_economia,
         escala_qualidade=escala_qualidade,
         escala_economia=escala_economia)
+    # Devolve dois valores de uma vez: a lista dos candidatos escolhidos e o
+    # status devolvido pelo solver ("Optimal", "Infeasible" e afins).
 
     # -------- 4) Verificação conjunta (benefício real) -------- #
     # O MILP somou benefícios de candidatos que foram medidos
@@ -372,6 +397,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
             {"bus": c["bus"], "kw": c["modelo_bess"]["kw"], "kwh": c["modelo_bess"]["kwh"]}
             for c in selecionados
         ]
+        # Converte a lista de candidatos escolhidos no formato enxuto que o
+        # motor de afundamento espera (barra, kW, kWh).
 
         _status("Executando verificação conjunta da configuração selecionada...")
         resultado_conjunto = estudo_afundamento.rodar_estudo(
@@ -431,6 +458,8 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
         except Exception as e:
             economia_semanal = None
             avisos_semanais = [str(e)]
+            # A economia semanal fica ausente e o motivo da ausência é
+            # guardado para ser mostrado no fim; o estudo em si segue.
 
     # -------- 5) Memorial de cálculo do afundamento (transparência/auditoria) -------- #
     _status("Gerando memorial de cálculo...")
@@ -480,4 +509,6 @@ def executar_estudo_completo(caminho_master, barras_candidatas, barras_falta,
 
     if avisos_semanais:
         retorno["avisos_semanais"] = avisos_semanais
+    # O campo só existe quando houve um aviso a registrar; quem lê o
+    # resultado trata a ausência da chave como "nada a avisar".
     return retorno

@@ -33,17 +33,28 @@ class CurvaCaracteristica:
     modo: str = "daily"  # "daily" | "duty" | "yearly"
     duracao_minutos: Optional[float] = None  # usado somente quando modo == "duty"
     pontos: List[Tuple[float, float]] = field(default_factory=list)  # (hora, percentual)
+    # Cada ponto é um par: a hora do dia e o percentual da carga nominal
+    # naquela hora. Sem pontos informados, a curva nasce vazia.
 
     def pontos_ordenados(self):
+        # Ordena por hora antes de devolver. Os três métodos abaixo leem os
+        # pontos SEMPRE por aqui, então hora e percentual nunca saem
+        # embaralhados um em relação ao outro, qualquer que seja a ordem em
+        # que o usuário tenha cadastrado os pontos.
         return sorted(self.pontos, key=lambda p: p[0])
 
     def horas(self):
+        # A hora de cada ponto, na ordem. O [p[0] ...] percorre a lista e
+        # pega o primeiro elemento de cada par.
         return [p[0] for p in self.pontos_ordenados()]
 
     def percentuais(self):
+        # O percentual de cada ponto — o segundo elemento de cada par.
         return [p[1] for p in self.pontos_ordenados()]
 
     def multiplicadores(self):
+        # O percentual convertido para fração (50% vira 0,5), que é o
+        # formato que o OpenDSS espera.
         return [p[1] / 100.0 for p in self.pontos_ordenados()]
 
 
@@ -62,6 +73,11 @@ def listar_curvas(pasta_curvas: str) -> List[CurvaCaracteristica]:
         dados = json.load(f)
 
     curvas = []
+    # O arquivo guarda uma lista de fichas; aqui cada ficha é relida e
+    # transformada de volta no objeto de curva. O .get(campo, padrão) lê o
+    # valor quando ele existe e usa o padrão quando não — é o que permite
+    # abrir arquivos gravados por versões antigas, que não tinham todos os
+    # campos.
     for d in dados:
         pontos = [tuple(p) for p in d.get("pontos", [])]
         curvas.append(CurvaCaracteristica(
@@ -75,10 +91,14 @@ def listar_curvas(pasta_curvas: str) -> List[CurvaCaracteristica]:
 
 
 def listar_curvas_por_modo(pasta_curvas: str, modo: str) -> List[CurvaCaracteristica]:
+    # Lê todas as curvas e mantém só as do modo pedido (daily, duty ou
+    # yearly) — a escrita entre colchetes é um filtro.
     return [c for c in listar_curvas(pasta_curvas) if c.modo == modo]
 
 
 def obter_curva(pasta_curvas: str, nome: str) -> Optional[CurvaCaracteristica]:
+    # Procura pelo nome e devolve None se não achar, em vez de estourar
+    # erro; quem chama decide se a ausência é problema.
     for curva in listar_curvas(pasta_curvas):
         if curva.nome == nome:
             return curva
@@ -91,6 +111,8 @@ def _persistir(pasta_curvas: str, curvas: List[CurvaCaracteristica]):
     # escrita incremental e arriscar arquivo inconsistente.
     os.makedirs(pasta_curvas, exist_ok=True)
     caminho = _caminho_arquivo(pasta_curvas)
+    # asdict converte o objeto de curva num dicionário comum, que é o que o
+    # JSON sabe gravar.
     dados = [asdict(c) for c in curvas]
     # ensure_ascii=False mantém os acentos legíveis no JSON — os nomes de
     # curva são escritos pelo usuário em português.
@@ -118,6 +140,8 @@ def atualizar_curva(pasta_curvas: str, curva: CurvaCaracteristica):
     """Substitui a curva de mesmo nome, preservando a posição conceitual
     de edição (o nome é a chave; nada é renomeado aqui)."""
     curvas = listar_curvas(pasta_curvas)
+    # Remove a versão antiga da lista e põe a nova no fim — daí o "substitui"
+    # sem mexer no nome.
     curvas = [c for c in curvas if c.nome != curva.nome]
     curvas.append(curva)
     _persistir(pasta_curvas, curvas)
@@ -125,5 +149,6 @@ def atualizar_curva(pasta_curvas: str, curva: CurvaCaracteristica):
 
 def remover_curva(pasta_curvas: str, nome: str):
     curvas = listar_curvas(pasta_curvas)
+    # Mantém tudo que não é a curva pedida e regrava o resto.
     curvas = [c for c in curvas if c.nome != nome]
     _persistir(pasta_curvas, curvas)

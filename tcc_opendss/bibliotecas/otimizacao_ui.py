@@ -445,6 +445,9 @@ def media_demanda_kw_da_rede(rede, dia: str = "Quinta"):
                 derivacao.parametros.get("kw", 0) or 0)
         except (TypeError, ValueError):
             continue
+    # O laço soma a potência nominal de todas as cargas da rede; qualquer
+    # derivação que não seja carga é ignorada. Um valor ilegível numa carga
+    # não interrompe a soma das outras.
 
     if potencia_nominal_total <= 0:
         return None
@@ -459,6 +462,7 @@ def media_demanda_kw_da_rede(rede, dia: str = "Quinta"):
         return None
 
     # Cada hora do dia padrão, em kW: a curva é percentual da nominal.
+    # A linha final calcula a média das 24 horas.
     demanda_horaria = [potencia_nominal_total * m for m in multiplicadores]
     return sum(demanda_horaria) / len(demanda_horaria)
 
@@ -1692,6 +1696,9 @@ def abrir_dialogo_configuracao(projeto: Projeto, rede: RedeEletrica,
     app = QApplication.instance()
 
     fila_eventos = queue.Queue()
+    # A "fila_eventos" é o canal entre as duas threads: a do estudo roda
+    # pesado e só deposita recados aqui; a da interface esvazia a fila e
+    # desenha. Nenhuma das duas mexe nos widgets da outra.
     progresso_dialog = ProgressoDialog(parent)
     resultado_container = {"valor": None, "erro": None}
     estado = {"concluido": False}
@@ -1702,6 +1709,10 @@ def abrir_dialogo_configuracao(projeto: Projeto, rede: RedeEletrica,
 
     def callback_status(mensagem):
         fila_eventos.put(("status", None, mensagem))
+
+    # Os dois callbacks acima são chamados de dentro da thread do estudo —
+    # por isso não tocam na tela: apenas enfileiram, e quem atualiza a janela
+    # é processar_fila().
 
     def tarefa_em_thread():
         """Corpo do estudo, executado fora da thread da interface.
@@ -1753,6 +1764,8 @@ def abrir_dialogo_configuracao(projeto: Projeto, rede: RedeEletrica,
 
         try:
             while True:
+                # get_nowait() retira um recado sem esperar. Quando a fila
+                # está vazia ele avisa com queue.Empty, tratado logo abaixo.
                 tipo_evento, percentual, mensagem = fila_eventos.get_nowait()
 
                 if tipo_evento == "progresso":
@@ -1808,6 +1821,8 @@ def abrir_dialogo_configuracao(projeto: Projeto, rede: RedeEletrica,
 
     thread = threading.Thread(target=tarefa_em_thread, daemon=True)
     thread.start()
+    # daemon=True: se a janela principal fechar, esta thread não segura o
+    # processo aberto.
 
     progresso_dialog.show()
     if app is not None:

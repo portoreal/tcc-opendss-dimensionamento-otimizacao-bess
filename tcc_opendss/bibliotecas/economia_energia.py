@@ -414,6 +414,8 @@ def _simular_dia(motor: MotorReutilizavel, caminho_master: str,
 
     perfil = []
     for hora in range(24):
+        # Uma volta por hora do dia. A cada hora decide-se o despacho do
+        # BESS, resolve-se o circuito e registra-se o resultado daquela hora.
         ponta = eh_dia_util and _eh_hora_ponta(hora, horario_ponta_inicio,
                                                horario_ponta_fim)
 
@@ -442,6 +444,8 @@ def _simular_dia(motor: MotorReutilizavel, caminho_master: str,
         soc_depois = {
             nome: _ler_soc(motor, nome) for nome in nomes_bess
         } if nomes_bess else {}
+        # SoC de cada BESS depois do solve desta hora. Sem BESS, o dicionário
+        # fica vazio.
 
         # Leituras por elemento no MESMO passo: a potência da fonte é o
         # balanço líquido e não distingue quem consumiu ou gerou; carga e
@@ -492,6 +496,8 @@ def _classificar_fluxo(kw_bruto: float, sinal_importacao: float):
 def _processar_perfil(perfil_bruto: List[Dict[str, Any]], sinal_importacao: float):
     # Acrescenta ao perfil os campos interpretados, mantendo 'kw_fonte_bruto'
     # intacto para auditoria.
+    # Cada item da lista é uma hora do dia; o laço acrescenta a ela os dois
+    # campos novos e devolve a mesma lista, agora completa.
     for p in perfil_bruto:
         comprada, exportada = _classificar_fluxo(p["kw_fonte_bruto"], sinal_importacao)
         p["kw_comprada"] = comprada
@@ -502,6 +508,8 @@ def _processar_perfil(perfil_bruto: List[Dict[str, Any]], sinal_importacao: floa
 def _integrar_energia(perfil: List[Dict[str, Any]]):
     # Integração retangular: cada hora vale 1 kWh por kW, porque o passo é
     # exatamente uma hora.
+    # Daí ser possível somar kW diretamente e chamar o resultado de kWh.
+    # Separa-se ponta de fora ponta porque as duas têm preço diferente.
     energia_ponta = sum(p["kw_comprada"] for p in perfil if p["ponta"])
     energia_fora_ponta = sum(p["kw_comprada"] for p in perfil if not p["ponta"])
     exportada_ponta = sum(p["kw_exportada"] for p in perfil if p["ponta"])
@@ -551,6 +559,9 @@ def analisar_economia_energia(
     motor = MotorReutilizavel()
     try:
         _status("Economia de energia: simulando dia representativo SEM BESS...")
+        # Simula primeiro o caso base e depois o caso com BESS, com o mesmo
+        # circuito e o mesmo dia. A diferença de custo entre os dois é a
+        # economia — nada é estimado por fórmula.
         perfil_base = _simular_dia(
             motor, caminho_master, bess_list, controlar=False,
             horario_ponta_inicio=horario_ponta_inicio,
@@ -598,8 +609,12 @@ def analisar_economia_energia(
     custo_diario_bess = (
         energia_ponta_bess * tarifa.tarifa_ponta_kwh
         + energia_fora_bess * tarifa.tarifa_fora_ponta_kwh)
+    # Preço da energia de cada posto vezes a energia comprada naquele posto,
+    # somado nos dois.
 
     economia_diaria = custo_diario_base - custo_diario_bess
+    # Daqui para baixo é só anualização: dia para mês pelos dias
+    # equivalentes, mês para ano por 12.
     economia_mensal = economia_diaria * dias_equivalentes_mes
     economia_anual = economia_mensal * 12
 
@@ -611,6 +626,9 @@ def analisar_economia_energia(
 
     demanda_ponta_base = max(
         (p["kw_comprada"] for p in perfil_base if p["ponta"]), default=0.0)
+    # Demanda de ponta é a MAIOR compra instantânea dentro da ponta, não a
+    # média: é assim que a distribuidora fatura. O parêntese percorre as
+    # horas de ponta e o max() fica com o pico.
     demanda_ponta_bess = max(
         (p["kw_comprada"] for p in perfil_bess if p["ponta"]), default=0.0)
     reducao_demanda_ponta_kw = max(demanda_ponta_base - demanda_ponta_bess, 0.0)
@@ -864,6 +882,9 @@ def analisar_economia_semanal(
             callback_status(msg)
 
     avisos: List[str] = []
+    # Cada lista abaixo acumula um dia: economia, custos, energias. No fim
+    # a semana é a soma delas, e o aviso de qualquer dia que falhou é
+    # guardado em 'avisos' em vez de interromper os outros dias.
     economia_diaria_brl: List[float] = []
     custos_base_brl: List[float] = []
     custo_sistema_diario_brl: List[float] = []
@@ -1002,6 +1023,8 @@ def analisar_economia_semanal(
                 energia_bess_kwh.append(float(bess_dia_kwh))
 
             except Exception as erro:
+                # Um dia que falha não derruba a semana: entra como zeros e
+                # deixa o motivo registrado nos avisos.
                 avisos.append(f"{dia}: falha na simulação ({erro}). "
                               "Dia contabilizado com zeros.")
                 economia_diaria_brl.append(0.0)

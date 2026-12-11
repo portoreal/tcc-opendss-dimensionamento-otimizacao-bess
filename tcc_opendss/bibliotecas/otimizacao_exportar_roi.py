@@ -133,6 +133,9 @@ def _fmt_num(valor, casas: int = 2) -> str:
         return "—"
     casas = max(int(casas), 0)
     texto = f"{abs(numero):.{casas}f}"
+    # Daqui para baixo é só a troca de separadores: o Python escreve 1234.5
+    # e o leitor brasileiro espera 1.234,5. O laço insere o ponto de milhar
+    # de três em três dígitos, e o "abs" deixa o sinal para o final.
     inteiro, _, decimal = texto.partition(".")
     grupos = []
     while len(inteiro) > 3:
@@ -316,6 +319,9 @@ def _capital_bess(selecionados) -> float:
 def _soma_profundidades(resultado_cenario, limite_superior: float) -> float:
     """
     Soma as profundidades por barra de um cenário.
+
+    Serve de base para o número único de severidade que aparece nos cartões
+    e nas tabelas do relatório.
 
     TRANSPARÊNCIA TÉCNICA: usa ``_profundidades_por_barra`` do motor; falhas de
     importação ou de cálculo degradam para ``0.0`` em vez de interromper a
@@ -518,6 +524,9 @@ def _figura_para_base64(fig) -> str:
     """
     Serializa uma figura Matplotlib em ``data:image/png;base64,...``.
 
+    "Base64" é a forma de embutir uma imagem dentro do próprio arquivo HTML,
+    como texto, para o relatório não depender de arquivos ao lado.
+
     TRANSPARÊNCIA TÉCNICA: o PNG é escrito em ``BytesIO`` (nunca em disco) e a
     figura é fechada em seguida para liberar memória — um relatório com 4
     gráficos não deve acumular 4 figuras abertas até o fim do processo.
@@ -534,6 +543,11 @@ def _figura_para_base64(fig) -> str:
 def _grafico_fluxo_caixa(anos, acumulados, payback) -> str:
     """
     G1 — fluxo de caixa acumulado por ano, com linha do zero e marcação do payback.
+
+    "Fluxo de caixa acumulado" é a soma das economias ano após ano, já
+    descontado o investimento: enquanto a curva está abaixo do zero, o
+    sistema ainda não se pagou, e o ponto em que ela cruza o zero é o
+    payback.
 
     TRANSPARÊNCIA TÉCNICA: a marca do payback é posicionada no primeiro ano cujo
     acumulado é não negativo; quando o investimento não cruza o zero no
@@ -588,6 +602,10 @@ def _grafico_fluxo_caixa(anos, acumulados, payback) -> str:
 def _grafico_dre(receita_energia: float, receita_demanda: float) -> str:
     """
     G2 — barras da DRE anual (receita de energia × receita de demanda).
+
+    DRE, aqui, é só a tabela de receitas anuais do projeto separada por
+    origem: o quanto veio do deslocamento de energia e o quanto veio da
+    redução de demanda faturada.
 
     TRANSPARÊNCIA TÉCNICA: valores absolutos em R$/ano; rótulos com cifrão e
     separador pt-BR. Barras negativas (cenário economicamente adverso) são
@@ -1720,13 +1738,21 @@ def gerar_relatorio_roi(
             "critérios e restrições do estudo antes de exportar o relatório de ROI."
         )
 
+    # As duas verificações acima são portas de entrada: sem economia apurada
+    # ou sem BESS escolhido não existe investimento a justificar, e o
+    # relatório sairia com tabelas vazias em vez de dizer o motivo.
     _ = float(limite_inferior)  # compatibilidade de assinatura; não usado aqui
     limite_sup = _to_float(limite_superior, 0.9)
 
     dados = _extrair_dados(resultado, caminho_saida, nome_projeto, limite_sup)
 
+    # A projeção devolve quatro coisas de uma vez: a tabela em HTML e as
+    # séries que os gráficos mais adiante vão precisar.
     html_projecao, acumulados, anos, _payback_grafico = _secao_projecao(dados)
 
+    # O documento é montado como lista de pedaços de texto e unido no fim —
+    # cada seção é uma função independente, e a ordem aqui é a ordem em que
+    # elas aparecem no relatório.
     partes = [
         "<!DOCTYPE html>",
         '<html lang="pt-BR">',
@@ -1756,6 +1782,8 @@ def gerar_relatorio_roi(
     diretorio = os.path.dirname(os.path.abspath(str(caminho_saida)))
     if diretorio:
         os.makedirs(diretorio, exist_ok=True)
+    # newline="\n" grava com quebra de linha fixa: o HTML fica igual em
+    # qualquer sistema, em vez de herdar o padrão do Windows.
     with open(str(caminho_saida), "w", encoding="utf-8", newline="\n") as arquivo:
         arquivo.write(documento)
 
